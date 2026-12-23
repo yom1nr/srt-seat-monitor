@@ -154,7 +154,8 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
     page.set_default_timeout(15000)
     try:
         print("DEBUG: Opening D-Ticket", flush=True)
-        response = page.goto(HOME, wait_until="domcontentloaded", timeout=35000)
+        response = page.goto(HOME, wait_until="commit", timeout=60000)
+        print("DEBUG: HTTP", response.status if response else "No response", flush=True)
         print("DEBUG: D-Ticket loaded", flush=True)
         if response is None or response.status >= 400:
             raise RuntimeError("D-Ticket unavailable")
