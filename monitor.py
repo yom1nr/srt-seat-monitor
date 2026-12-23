@@ -153,7 +153,9 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
     page = browser.new_page(locale="th-TH", timezone_id="Asia/Bangkok")
     page.set_default_timeout(15000)
     try:
+        print("DEBUG: Opening D-Ticket", flush=True)
         response = page.goto(HOME, wait_until="domcontentloaded", timeout=35000)
+        print("DEBUG: D-Ticket loaded", flush=True)
         if response is None or response.status >= 400:
             raise RuntimeError("D-Ticket unavailable")
         decline = page.get_by_role("button", name="Decline", exact=True)
