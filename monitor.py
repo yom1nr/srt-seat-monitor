@@ -159,14 +159,27 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
         print("DEBUG: D-Ticket loaded", flush=True)
         if response is None or response.status >= 400:
             raise RuntimeError("D-Ticket unavailable")
+        print("DEBUG: Waiting for search form", flush=True)
+
+        page.locator("#select2-province_start_all-container").wait_for(
+        state="visible",
+        timeout=60000
+        )   
+
+        print("DEBUG: Search form ready", flush=True)
         decline = page.get_by_role("button", name="Decline", exact=True)
         try:
             decline.click(timeout=2500)
         except Exception:
             pass
         select_station(page,"start",origin)
+        print("DEBUG: Origin selected", flush=True)
+        
         select_station(page,"end",w.destination)
+        print("DEBUG: Destination selected", flush=True)
+        
         choose_date(page,w.travel_date)
+        print("DEBUG: Date selected", flush=True)
         page.locator("#seat_all").select_option(str(w.passengers))
         page.get_by_role("button",name="ค้นหา",exact=True).click()
         cards = page.locator("#departureTripsList .booking-box:visible")
