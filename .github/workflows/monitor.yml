@@ -1,0 +1,52 @@
+name: SRT Seat Monitor
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test-webhook = ส่งข้อความทดสอบ, dry-run = อ่านหน้าเว็บ, monitor = ตรวจแล้วแจ้งเตือน"
+        type: choice
+        options: [test-webhook, dry-run, monitor]
+        default: test-webhook
+  schedule:
+    # Every 15 min, staggered away from the top of the hour. Enable only after permission + manual test.
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: srt-personal-monitor
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || vars.MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      WATCH_CONFIG: ${{ secrets.WATCH_CONFIG }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      MONITOR_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'monitor' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore deduplication state
+        if: env.MONITOR_MODE == 'monitor'
+        uses: actions/cache/restore@v4
+        with:
+          path: .monitor-state
+          key: srt-hashed-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            srt-hashed-state-
+      - name: Install browser
+        if: env.MONITOR_MODE != 'test-webhook'
+        run: |
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Run checks
+        run: python monitor.py --mode "$MONITOR_MODE"
+      - name: Save deduplication state
+        if: always() && env.MONITOR_MODE == 'monitor' && hashFiles('.monitor-state/state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .monitor-state
+          key: srt-hashed-state-${{ github.run_id }}-${{ github.run_attempt }}
