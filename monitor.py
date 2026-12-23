@@ -152,36 +152,76 @@ def choose_date(page, travel: date) -> None:
 def scan_route(browser, w: Watch, origin: str) -> list[dict]:
     page = browser.new_page(locale="th-TH", timezone_id="Asia/Bangkok")
     page.set_default_timeout(15000)
+    stage = "open-home"
+    resource_failures = {}
+    js_errors = []
+
+    def request_failed(request):
+        kind = request.resource_type
+        resource_failures[kind] = resource_failures.get(kind, 0) + 1
+
+    page.on("requestfailed", request_failed)
+    page.on("pageerror", lambda _error: js_errors.append(True))
+
     try:
         print("DEBUG: Opening D-Ticket", flush=True)
         response = page.goto(HOME, wait_until="commit", timeout=60000)
         print("DEBUG: HTTP", response.status if response else "No response", flush=True)
-        print("DEBUG: D-Ticket loaded", flush=True)
+        print("DEBUG: D-Ticket response received", flush=True)
         if response is None or response.status >= 400:
             raise RuntimeError("D-Ticket unavailable")
+        stage = "wait-for-search-form"
         print("DEBUG: Waiting for search form", flush=True)
-
-        page.locator("#select2-province_start_all-container").wait_for(
-        state="visible",
-        timeout=60000
-        )   
+        try:
+            page.locator("#select2-province_start_all-container").wait_for(
+                state="visible",
+                timeout=20000,
+            )
+        except Exception:
+            # Diagnostics ONLY before any personal itinerary has been entered.
+            # Never dump source HTML, cookies, request URLs or credentials.
+            try:
+                info = page.evaluate("""() => ({
+                    title: document.title,
+                    readyState: document.readyState,
+                    nativeSelect: document.querySelectorAll("#province_start_all").length,
+                    select2: document.querySelectorAll("#select2-province_start_all-container").length,
+                    bookingPanel: document.querySelectorAll("#all-line").length,
+                    jqueryLoaded: typeof window.jQuery === "function",
+                    select2Loaded: typeof window.jQuery?.fn?.select2 === "function",
+                    bodyPreview: (document.body?.innerText || "").replace(/\\s+/g, " ").slice(0, 300)
+                })""")
+                print("DEBUG: Home diagnostics:", json.dumps(info,ensure_ascii=False),flush=True)
+            except Exception as diag_error:
+                print("DEBUG: Home diagnostics unavailable:", type(diag_error).__name__,flush=True)
+            print("DEBUG: Resource failures:", json.dumps(resource_failures,sort_keys=True),flush=True)
+            print("DEBUG: Page JavaScript errors:", len(js_errors),flush=True)
+            raise
 
         print("DEBUG: Search form ready", flush=True)
+        stage = "cookie-banner"
         decline = page.get_by_role("button", name="Decline", exact=True)
         try:
             decline.click(timeout=2500)
         except Exception:
             pass
+        stage = "select-origin"
         select_station(page,"start",origin)
         print("DEBUG: Origin selected", flush=True)
-        
+
+        stage = "select-destination"
         select_station(page,"end",w.destination)
         print("DEBUG: Destination selected", flush=True)
-        
+
+        stage = "select-date"
         choose_date(page,w.travel_date)
         print("DEBUG: Date selected", flush=True)
+        stage = "select-passengers"
         page.locator("#seat_all").select_option(str(w.passengers))
+        print("DEBUG: Passenger count selected", flush=True)
+        stage = "search-trains"
         page.get_by_role("button",name="ค้นหา",exact=True).click()
+        print("DEBUG: Search submitted", flush=True)
         cards = page.locator("#departureTripsList .booking-box:visible")
         cards.first.wait_for(state="visible",timeout=30000)
         trips = cards.evaluate_all("""els => els.map(card => {
@@ -190,12 +230,14 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
         })""")
         if not trips or any(not t.get("train") or not str(t["train"]).isdigit() for t in trips):
             raise RuntimeError("Unrecognized trip list")
+        print(f"DEBUG: Train cards loaded: {len(trips)}", flush=True)
         matches = []
         for trip in trips:
             number = trip["train"]
             if (w.trains and number not in w.trains) or not trip["active"]:
                 continue
             # Separate reads, no concurrent requests and no calls to hidden endpoints.
+            stage = "read-coach-options"
             card = cards.filter(has=page.get_by_role("heading",name=number,exact=True))
             card.locator("button.js-choose-trip").click()
             coach_titles = page.locator(".type-choose-class:visible")
@@ -214,11 +256,19 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
                 if eligible_coach(row["title"],row["active"],w.classes):
                     matches.append({**trip,"title":row["title"],"id":sha([number,row["title"]])})
             # Stop at public coach list. Never click any coach, Waiting List, or seat.
+            stage = "return-to-trains"
             page.get_by_role("link",name="ย้อนกลับ",exact=True).click()
             cards.first.wait_for(state="visible")
             coach_titles.first.wait_for(state="hidden",timeout=10000)
             time.sleep(1.5)
         return list({r["id"]:r for r in matches}.values())
+    except Exception as error:
+        # Report only the safe stage, error type, and standard browser error code.
+        print(f"DEBUG: Failure stage: {stage}; type: {type(error).__name__}", flush=True)
+        net_error = re.search(r"net::ERR_[A-Z0-9_]+", str(error))
+        if net_error:
+            print("DEBUG: Browser network error:", net_error.group(0), flush=True)
+        raise
     finally:
         page.close()
 
