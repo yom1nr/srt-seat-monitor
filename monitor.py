@@ -149,8 +149,10 @@ def choose_date(page, travel: date) -> None:
         raise RuntimeError("Calendar selected wrong date")
 
 
-def scan_route(browser, w: Watch, origin: str) -> list[dict]:
-    page = browser.new_page(locale="th-TH", timezone_id="Asia/Bangkok")
+def scan_route(context, w: Watch, origin: str) -> list[dict]:
+    # A fresh page for each search, within one ordinary browser context so
+    # public assets and the cookie preference can be reused between routes.
+    page = context.new_page()
     page.set_default_timeout(15000)
     stage = "open-home"
     resource_failures = {}
@@ -175,7 +177,7 @@ def scan_route(browser, w: Watch, origin: str) -> list[dict]:
         try:
             page.locator("#select2-province_start_all-container").wait_for(
                 state="visible",
-                timeout=20000,
+                timeout=75000,
             )
         except Exception:
             # Diagnostics ONLY before any personal itinerary has been entered.
@@ -306,11 +308,12 @@ def main() -> int:
     errors = 0
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
+        context = browser.new_context(locale="th-TH", timezone_id="Asia/Bangkok")
         try:
             for i, origin in enumerate(w.origins,start=1):
                 key = route_key(w,origin)
                 try:
-                    found = scan_route(browser,w,origin)
+                    found = scan_route(context,w,origin)
                     new = new_matches(found,state.get(key,[]))
                     if mode == "monitor":
                         if new:
@@ -327,6 +330,7 @@ def main() -> int:
                     break
                 time.sleep(2)
         finally:
+            context.close()
             browser.close()
     return 1 if errors else 0
 
